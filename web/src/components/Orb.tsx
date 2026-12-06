@@ -1,13 +1,13 @@
 import { useEffect, useRef } from 'react'
 import type { MutableRefObject } from 'react'
-import type { Levels, Phase } from '../audio/useCall'
+import type { Levels } from '../audio/useCall'
 
 const reduce = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** Canvas orb: inner blob follows agent speech, outer ring follows the mic. Reads levels from a ref (no React renders). */
-export default function Orb({ levels, phase, dark }: { levels: MutableRefObject<Levels>; phase: Phase; dark: boolean }) {
+export default function Orb({ levels, live, dark }: { levels: MutableRefObject<Levels>; live: boolean; dark: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null)
-  const ph = useRef(phase); ph.current = phase
+  const ph = useRef(live); ph.current = live
   useEffect(() => {
     const cv = ref.current!; const g = cv.getContext('2d')!
     const dpr = Math.min(devicePixelRatio || 1, 2)
@@ -21,7 +21,7 @@ export default function Orb({ levels, phase, dark }: { levels: MutableRefObject<
       const W = cv.clientWidth, H = cv.clientHeight
       if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr }
       g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H)
-      const live = ph.current === 'live' || ph.current === 'ending'
+      const live = ph.current
       const k = 1 - Math.exp(-dt * 14)
       mic += (Math.min(1, levels.current.mic * 5) - mic) * k
       ag += (Math.min(1, levels.current.agent * 4.5) - ag) * k
@@ -55,5 +55,5 @@ export default function Orb({ levels, phase, dark }: { levels: MutableRefObject<
     raf = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(raf)
   }, [levels, dark])
-  return <canvas ref={ref} role="img" aria-label="Live audio level indicator" />
+  return <canvas ref={ref} aria-hidden />
 }

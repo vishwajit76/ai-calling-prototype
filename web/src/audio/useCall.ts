@@ -2,10 +2,10 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { loadWorklets } from './worklets'
 import { Resampler, pcm16ToFloat } from '../lib/pcm'
 import { monReducer, emptyMon } from '../lib/transcript'
+import { callReducer, initialCall, isActive } from '../lib/callState'
 import { wsUrl } from '../lib/api'
 import type { ServerEvent } from '../lib/types'
 
-export type Phase = 'idle' | 'connecting' | 'live' | 'ending' | 'ended' | 'error'
 export type Levels = { mic: number; agent: number }
 
 export function micError(e: unknown): string {
@@ -18,40 +18,40 @@ export function micError(e: unknown): string {
 }
 
 export function useCall(onFinished: () => void) {
-  const [phase, setPhase] = useState<Phase>('idle')
-  const [message, setMessage] = useState<string>('')
+  const [state, send] = useReducer(callReducer, initialCall)
   const [elapsed, setElapsed] = useState(0)
   const [mon, dispatch] = useReducer(monReducer, emptyMon)
   const levels = useRef<Levels>({ mic: 0, agent: 0 })
-  const r = useRef<{ ws?: WebSocket; ctx?: AudioContext; stream?: MediaStream; cap?: AudioWorkletNode; play?: AudioWorkletNode; rs?: Resampler | null; timer?: number; kill?: number; phase: Phase }>({ phase: 'idle' })
+  const r = useRef<{ ws?: WebSocket; ctx?: AudioContext; stream?: MediaStream; cap?: AudioWorkletNode; play?: AudioWorkletNode; rs?: Resampler | null; poll?: number; kill?: number; t0?: number; wrapping?: boolean; done?: boolean; started?: boolean }>({})
   const finished = useRef(onFinished)
   finished.current = onFinished
 
-  const set = (p: Phase) => { r.current.phase = p; setPhase(p) }
-
   const cleanup = useCallback(() => {
     const c = r.current
-    clearInterval(c.timer); clearTimeout(c.kill)
+    clearInterval(c.poll); clearTimeout(c.kill)
     c.stream?.getTracks().forEach((t) => t.stop())
     try { c.cap?.disconnect(); c.play?.disconnect() } catch { /* already gone */ }
     if (c.ctx && c.ctx.state !== 'closed') void c.ctx.close().catch(() => {})
     if (c.ws && c.ws.readyState <= WebSocket.OPEN) c.ws.close()
-    r.current = { phase: c.phase }
+    r.current = { done: true }
     levels.current = { mic: 0, agent: 0 }
   }, [])
 
-  const finish = useCallback((p: Phase) => {
-    if (r.current.phase === 'ended' || r.current.phase === 'error' || r.current.phase === 'idle') return
-    cleanup(); set(p); finished.current()
+  const finish = useCallback(() => {
+    if (r.current.done) return
+    cleanup(); send({ type: 'socket-closed', now: Date.now() }); finished.current()
   }, [cleanup])
 
   const start = useCallback(async () => {
-    if (r.current.phase === 'connecting' || r.current.phase === 'live') return
-    dispatch({ type: 'reset' }); setMessage(''); setElapsed(0); set('connecting')
+    if (r.current.started && !r.current.done) return
+    r.current = { started: true }
+    dispatch({ type: 'reset' }); setElapsed(0); send({ type: 'start' })
     let stream: MediaStream
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
-    } catch (e) { setMessage(micError(e)); set('error'); return }
+    } catch (e) { r.current.done = true; send({ type: 'mic-failed', message: micError(e) }); return }
+    if (r.current.done) { stream.getTracks().forEach((t) => t.stop()); return }
+    send({ type: 'mic-ok' })
     const c = r.current
     c.stream = stream
     try {
@@ -68,6 +68,11 @@ export function useCall(onFinished: () => void) {
       src.connect(cap); cap.connect(mute); mute.connect(ctx.destination) // keeps the graph pulled; nothing audible
       play.connect(ctx.destination)
       play.port.onmessage = (e) => { levels.current.agent = e.data.level }
+      // Agent playback level drives listening <-> agent-speaking (hysteresis lives in the reducer).
+      c.poll = window.setInterval(() => {
+        send({ type: 'level', level: levels.current.agent, now: Date.now() })
+        if (c.t0) setElapsed((Date.now() - c.t0) / 1000)
+      }, 150)
 
       const ws = new WebSocket(wsUrl('/ws/call'))
       ws.binaryType = 'arraybuffer'
@@ -75,7 +80,7 @@ export function useCall(onFinished: () => void) {
       ws.onopen = () => {
         cap.port.onmessage = (e) => {
           levels.current.mic = e.data.level
-          if (ws.readyState === WebSocket.OPEN && c.phase !== 'ending') ws.send(e.data.pcm)
+          if (ws.readyState === WebSocket.OPEN && !c.wrapping) ws.send(e.data.pcm)
         }
       }
       ws.onmessage = (m) => {
@@ -87,41 +92,31 @@ export function useCall(onFinished: () => void) {
         }
         let ev: ServerEvent
         try { ev = JSON.parse(m.data) } catch { return }
-        dispatch(ev)
-        if (ev.type === 'session') {
-          const max = ev.maxSeconds
-          const t0 = Date.now()
-          c.timer = window.setInterval(() => setElapsed(Math.min(max || Infinity, (Date.now() - t0) / 1000)), 250)
-        } else if (ev.type === 'status') {
-          if (ev.state === 'live') set('live')
-          else if (ev.state === 'error') { setMessage(ev.message ?? 'The call failed'); r.current.phase = 'error' }
-        } else if (ev.type === 'interrupted') {
-          play.port.postMessage({ flush: true })
-        } else if (ev.type === 'ended') {
-          finish(r.current.phase === 'error' ? 'error' : 'ended')
-        }
+        const now = Date.now()
+        if (ev.type === 'status' && ev.state === 'live' && !c.t0) c.t0 = now
+        dispatch({ ...ev, at: c.t0 ? Math.round((now - c.t0) / 1000) : 0 })
+        send({ type: 'event', ev, now })
+        if (ev.type === 'interrupted') play.port.postMessage({ flush: true })
+        else if (ev.type === 'ended') { cleanup(); finished.current() }
       }
-      ws.onerror = () => { if (r.current.phase === 'connecting') setMessage('Could not reach the call server.') }
-      ws.onclose = () => {
-        if (r.current.phase === 'connecting') { setMessage((m) => m || 'Could not reach the call server.'); finish('error') }
-        else finish(r.current.phase === 'error' ? 'error' : 'ended')
-      }
+      ws.onclose = () => finish()
     } catch (e) {
-      cleanup(); setMessage(`Audio setup failed: ${(e as Error).message}`); set('error')
+      cleanup(); send({ type: 'setup-failed', message: `Audio setup failed: ${(e as Error).message}` })
     }
   }, [cleanup, finish])
 
   const end = useCallback(() => {
     const c = r.current
-    if (c.phase !== 'live' && c.phase !== 'connecting') return
+    if (c.done || c.wrapping) return
     if (c.ws?.readyState === WebSocket.OPEN) {
       c.ws.send(JSON.stringify({ type: 'end' }))
       c.stream?.getTracks().forEach((t) => t.stop())
-      set('ending')
-      c.kill = window.setTimeout(() => finish('ended'), 15000) // summary is best-effort
-    } else { cleanup(); set('ended'); finished.current() }
-  }, [cleanup, finish])
+      c.wrapping = true; send({ type: 'hangup' })
+      c.kill = window.setTimeout(finish, 15000) // summary is best-effort
+    } else { send({ type: 'hangup' }); finish() }
+  }, [finish])
 
-  useEffect(() => () => { r.current.phase = 'idle'; cleanup() }, [cleanup])
-  return { phase, message, elapsed, mon, levels, start, end }
+  useEffect(() => () => cleanup(), [cleanup])
+  const max = state.maxSeconds
+  return { state, active: isActive(state.phase), wrappingUp: state.wrappingUp, mon, levels, start, end, elapsed: max ? Math.min(max, elapsed) : elapsed }
 }

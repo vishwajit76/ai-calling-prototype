@@ -43,3 +43,39 @@ export const TOOL_STATUS_META: Record<ToolStatus, { label: string; color: string
   rejected: { label: 'Rejected', color: 'warning' },
   error: { label: 'Error', color: 'error' },
 }
+
+export const TOOL_LABEL: Record<string, string> = { lookup_order: 'Order lookup', create_support_ticket: 'Support ticket' }
+export const toolLabel = (name: string) => TOOL_LABEL[name] ?? humanize(name)
+/** Status-pill copy while a tool runs. */
+export const toolBusyLabel = (name: string) => (name === 'lookup_order' ? 'Looking up order…' : name === 'create_support_ticket' ? 'Creating ticket…' : `Running ${humanize(name)}…`)
+
+const rec = (v: unknown): Record<string, any> => (v && typeof v === 'object' ? (v as Record<string, any>) : {})
+/** One readable line for a tool card; raw JSON stays behind "Details". */
+export function toolHeadline(t: { name: string; args: unknown; status: ToolStatus; result?: unknown; error?: string }): string {
+  const a = rec(t.args), r = rec(t.result)
+  const id = a.order_id ? String(a.order_id) : ''
+  if (t.status === 'started') return t.name === 'lookup_order' ? `Looking up order ${id}…` : t.name === 'create_support_ticket' ? 'Creating a support ticket…' : 'Running…'
+  if (t.status !== 'ok') return t.error || r.error || (t.status === 'rejected' ? 'Rejected by validation' : 'Failed')
+  if (t.name === 'lookup_order') {
+    if (!r.found) return `No order ${id} in the demo data`
+    const o = rec(r.order)
+    return [`Order ${o.orderId ?? id}`, o.status ? humanize(String(o.status)) : '', o.eta ? `ETA ${niceDate(o.eta)}` : '', orderReason(o)].filter(Boolean).join(' · ')
+  }
+  if (t.name === 'create_support_ticket') {
+    if (r.ok === false) return r.error ? String(r.error) : 'Ticket not created'
+    return `Ticket ${r.ticket_ref ?? ''} ${r.duplicate ? 'already exists' : 'created'}${a.priority ? ` · ${humanize(String(a.priority))} priority` : ''}`
+  }
+  return 'Done'
+}
+
+export const relTime = (sec: number | undefined) => (sec == null ? '' : `+${formatDuration(sec)}`)
+
+/** Seed dates arrive as ISO strings; show them as "8 Dec". Anything else passes through. */
+export function niceDate(s: string | null | undefined): string {
+  if (!s) return ''
+  if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return s
+  const d = new Date(s.length === 10 ? `${s}T12:00:00` : s)
+  return isNaN(+d) ? s : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+}
+/** Why an order is where it is: the note if there is one, else the last update when it is prose. */
+export const orderReason = (o: { note?: string; lastUpdate?: string }) => o.note || (o.lastUpdate && !/^\d{4}-\d{2}-\d{2}/.test(o.lastUpdate) ? o.lastUpdate : '')

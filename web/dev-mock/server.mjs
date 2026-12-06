@@ -46,6 +46,16 @@ async function script(sock, w, channel, phoneMonitors) {
     for (const wd of text.split(' ')) { if (ending) return; emit({ type: 'transcript', turnId, role, text: wd + ' ', final: false }); if (speak) tone(ms); await sleep(ms) }
     emit({ type: 'transcript', turnId, role, text: '', final: true })
   }
+  // listeners first: a hang-up during a scripted pause must still end the call
+  const finish = async (reason) => {
+    if (ended) return; ended = true; ending = true
+    const dur = Math.round((Date.now() - t0) / 1000)
+    await sleep(900); emit({ type: 'summary', summary: SUMMARY })
+    w.calls.unshift({ id: callId, channel, startedAt: new Date(t0).toISOString(), durationSec: dur, outcome: 'ticket_created', intent: 'order_status', status: 'ended', agentName: w.agent.name, model: 'gemini-live-mock', transcript: [{ turnId: 'u1', role: 'user', text: 'Mera order 12345 abhi tak nahi aaya, kahan hai?' }, { turnId: 'a2', role: 'agent', text: 'Aapka order 12345 Pune hub par ruka hua hai.' }], toolCalls: [{ id: 't1', name: 'lookup_order', args: { order_id: '12345' }, status: 'ok', result: { found: true }, ms: 684 }], summary: SUMMARY, usage: null })
+    emit({ type: 'ended', reason }); sock.close()
+  }
+  sock.on('message', (d, bin) => { if (!bin) { try { if (JSON.parse(d.toString()).type === 'end') { ending = true; finish('user') } } catch {} } })
+  sock.on('close', () => { ending = true; ended = true })
   emit({ type: 'session', callId, agentName: w.agent.name, model: 'gemini-live-mock', maxSeconds: 180 })
   emit({ type: 'status', state: 'connecting' }); await sleep(500); emit({ type: 'status', state: 'live' })
   await words('a1', 'agent', w.agent.greeting, 90, true); await sleep(900)
@@ -60,15 +70,6 @@ async function script(sock, w, channel, phoneMonitors) {
   w.tickets.unshift({ ref: 'TCK-1042', orderId: '12345', issueType: 'delivery_delay', summary: 'Courier delay at Pune hub', priority: 'high', callId, createdAt: new Date().toISOString() })
   emit({ type: 'tool', id: 't2', name: 'create_support_ticket', args: { order_id: '12345', issue_type: 'delivery_delay', summary: 'Courier delay at Pune hub', priority: 'high' }, status: 'ok', result: { ok: true, ticket_ref: 'TCK-1042' }, ms: 551 })
   await words('a3', 'agent', 'Ho gaya. Aapka ticket TCK-1042 ban gaya hai.', 100, true)
-  const finish = async (reason) => {
-    if (ended) return; ended = true; ending = true
-    const dur = Math.round((Date.now() - t0) / 1000)
-    await sleep(900); emit({ type: 'summary', summary: SUMMARY })
-    w.calls.unshift({ id: callId, channel, startedAt: new Date(t0).toISOString(), durationSec: dur, outcome: 'ticket_created', intent: 'order_status', status: 'ended', agentName: w.agent.name, model: 'gemini-live-mock', transcript: [{ turnId: 'u1', role: 'user', text: 'Mera order 12345 abhi tak nahi aaya, kahan hai?' }, { turnId: 'a2', role: 'agent', text: 'Aapka order 12345 Pune hub par ruka hua hai.' }], toolCalls: [{ id: 't1', name: 'lookup_order', args: { order_id: '12345' }, status: 'ok', result: { found: true }, ms: 684 }], summary: SUMMARY, usage: null })
-    emit({ type: 'ended', reason }); sock.close()
-  }
-  sock.on('message', (d, bin) => { if (!bin) { try { if (JSON.parse(d.toString()).type === 'end') { ending = true; finish('user') } } catch {} } })
-  sock.on('close', () => { ending = true; ended = true })
   setTimeout(() => { if (!ended) finish('timeout') }, 25000)
 }
 
@@ -76,7 +77,7 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'); const w = get(req.headers['x-workspace'] ?? u.searchParams.get('workspace') ?? 'anon')
   const p = u.pathname, m = req.method
   if (p === '/healthz') return json(res, 200, { ok: true, model: 'mock' })
-  if (p === '/api/config') return json(res, 200, { agent: w.agent, models: { live: 'gemini-live-mock', text: 'mock' }, limits: { maxCallSeconds: 180 }, voices: ['Aoede', 'Puck', 'Kore', 'Charon', 'Fenrir', 'Leda'], demo: { orders, sampleLines: ['Mera order 12345 abhi tak nahi aaya, kahan hai?', 'Can you tell me your return policy?', 'Haan, ek ticket bana dijiye.'] } })
+  if (p === '/api/config') return json(res, 200, { agent: w.agent, models: { live: 'gemini-live-mock', text: 'mock' }, limits: { maxCallSeconds: 180 }, voices: ['Aoede', 'Puck', 'Kore', 'Charon', 'Fenrir', 'Leda'], demo: { orders, sampleLines: ['Mera order abhi tak deliver nahi hua. Mera order ID 12345 hai.', 'What is your return window?', 'Order 12346 kab aayega?', 'I want to cancel order 12348.'] } })
   if (p === '/api/agent' && m === 'PUT') { w.agent = await body(req); return json(res, 200, w.agent) }
   if (p === '/api/knowledge' && m === 'GET') return json(res, 200, w.faqs)
   if (p === '/api/knowledge' && m === 'POST') { const f = { id: randomUUID(), ...(await body(req)) }; w.faqs.push(f); return json(res, 201, f) }

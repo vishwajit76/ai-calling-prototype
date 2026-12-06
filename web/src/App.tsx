@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, Button, ConfigProvider, Skeleton, Tabs, Tag, Tooltip, theme as antTheme } from 'antd'
-import { BulbFilled, BulbOutlined, CloseOutlined, GithubOutlined } from '@ant-design/icons'
+import { BulbFilled, BulbOutlined, CloseOutlined, GithubOutlined, PlayCircleOutlined } from '@ant-design/icons'
 import { AppCtx } from './ctx'
 import { api, friendly } from './lib/api'
 import type { Config } from './lib/types'
@@ -31,16 +31,20 @@ function useDark() {
   return { dark, toggle: () => { const n = dark ? 'light' : 'dark'; localStorage.setItem('cora_theme', n); setPref(n) } }
 }
 
-function Welcome() {
+function Welcome({ onDemo }: { onDemo: () => void }) {
   const [hide, setHide] = useState(() => localStorage.getItem('cora_welcome') === '1')
   if (hide) return null
   return (
-    <div className="banner" role="note">
-      <strong>Try it in 3 steps</strong>
-      <ol>
-        <li><b>1</b>Allow the microphone</li>
-        <li><b>2</b>Ask in Hindi about order 12345 (a sample line is on the call card)</li>
-        <li><b>3</b>Say yes when the agent offers to raise a ticket</li>
+    <div className="banner" role="note" aria-label="How this demo works">
+      <div className="banner-lead">
+        <strong>See it in 30 seconds</strong>
+        <span className="muted">A customer calls about a late order. The AI agent looks it up, apologises and raises a ticket — all visible in the monitor.</span>
+      </div>
+      <Button type="primary" icon={<PlayCircleOutlined />} onClick={onDemo}>Watch the example</Button>
+      <ol aria-label="Or try a real call">
+        <li><b>1</b>Press Start call and allow the mic</li>
+        <li><b>2</b>Ask about order 12345, in Hindi or English</li>
+        <li><b>3</b>Say yes when offered a ticket</li>
       </ol>
       <Button type="text" aria-label="Dismiss" icon={<CloseOutlined />} onClick={() => { localStorage.setItem('cora_welcome', '1'); setHide(true) }} />
     </div>
@@ -57,8 +61,10 @@ export default function App() {
   useEffect(reloadConfig, [reloadConfig])
   const ctx = useMemo(() => ({ config, dark, refreshKey, reloadConfig }), [config, dark, refreshKey, reloadConfig])
   const bump = useCallback(() => setKey((k) => k + 1), [])
+  const [demoReq, setDemoReq] = useState(0)
+  const runDemo = () => { setTab('live'); setDemoReq((n) => n + 1) }
 
-  const tokens = { colorPrimary: dark ? '#8b8cf8' : '#4f46e5', borderRadius: 10, fontFamily: 'inherit', colorBgBase: dark ? '#151722' : '#ffffff', colorBgLayout: dark ? '#0d0e14' : '#f6f7fb' }
+  const tokens = { colorPrimary: dark ? '#8b8cf8' : '#4f46e5', borderRadius: 10, fontFamily: 'inherit', colorBgBase: dark ? '#151722' : '#ffffff', colorBgLayout: dark ? '#0d0e14' : '#f6f7fb', colorTextLightSolid: dark ? '#0d0e14' : '#ffffff' }
   return (
     <ConfigProvider theme={{ algorithm: dark ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm, token: tokens }}>
       <AppCtx.Provider value={ctx}>
@@ -73,10 +79,10 @@ export default function App() {
           </div>
         </header>
         <main className="shell">
-          <Welcome />
+          <Welcome onDemo={runDemo} />
           {err && <Alert type="error" showIcon style={{ marginTop: 16 }} title="Cannot load the demo" description={err} action={<Button size="small" onClick={reloadConfig}>Retry</Button>} />}
           <Tabs activeKey={tab} onChange={(k) => { setTab(k); if (k === 'tickets' || k === 'history') bump() }} items={[
-            { key: 'live', label: 'Live call', children: <LiveTab onFinished={bump} /> },
+            { key: 'live', label: 'Live call', children: <LiveTab onFinished={bump} demoReq={demoReq} /> },
             { key: 'agent', label: 'Agent', children: <Suspense fallback={<Skeleton active />}><AgentTab /></Suspense> },
             { key: 'kb', label: 'Knowledge', children: <Suspense fallback={<Skeleton active />}><KnowledgeTab /></Suspense> },
             { key: 'tickets', label: 'Tickets & orders', children: <Suspense fallback={<Skeleton active />}><TicketsTab /></Suspense> },
