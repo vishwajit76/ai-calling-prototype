@@ -123,12 +123,14 @@ describe("call lifecycle (fake Gemini)", () => {
     ev.onInputText("Nahi, bas itna hi, dhanyavaad");
     ev.onToolCall([{ id: "e1", name: "end_call", args: {} }]);
     await tick();
-    expect(f.sent.toolResponses).toHaveLength(1);
+    expect(f.sent.toolResponses).toHaveLength(0); // answering would make the model speak a "<no speech>" turn
     expect(f.sent.closed).toBe(false); // goodbye still to play
-    ev.onAudio(Buffer.alloc(480)); ev.onOutputText("Dhanyavaad, namaste!"); ev.onTurnComplete();
-    await new Promise((r) => setTimeout(r, 80));
+    ev.onAudio(Buffer.alloc(480)); ev.onOutputText("Dhanyavaad, namaste!<no speech>{pause}"); ev.onTurnComplete();
+    await new Promise((r) => setTimeout(r, 700));
     expect(f.sent.closed).toBe(true);
     expect(events.filter((e) => e.type === "tool")).toHaveLength(0);
+    const spoken = events.filter((e) => e.type === "transcript" && e.role === "agent").map((e) => (e as unknown as { text: string }).text).join("");
+    expect(spoken).toBe("Dhanyavaad, namaste!"); // vendor non-speech tags never reach the transcript
     expect(events.at(-1)).toMatchObject({ type: "ended", reason: "agent" });
   });
 

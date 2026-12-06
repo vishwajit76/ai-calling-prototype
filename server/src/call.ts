@@ -45,6 +45,14 @@ export function startCall(deps: CallDeps, o: {
   let lastActivity = Date.now();
   const touch = () => { lastActivity = Date.now(); };
   const drainMs = deps.hangupDrainMs ?? 2500; // let the client finish playing the goodbye before the socket closes
+  // Agent audio arrives faster than real time, so hang up only after what we sent has finished playing.
+  let playbackEnd = 0;
+  let endTimer: ReturnType<typeof setTimeout> | null = null;
+  const scheduleEnd = () => {
+    if (endTimer) clearTimeout(endTimer);
+    endTimer = setTimeout(() => void end("agent"), Math.max(drainMs, playbackEnd - Date.now() + 400));
+  };
+  const clean = (t: string) => t.replace(/<[^<>\n]{1,24}>|\{[^{}\n]{1,24}\}/g, ""); // vendor non-speech tags such as <no speech>, {pause}
   const pending: Promise<unknown>[] = [];
   const log = (m: string) => console.log(`[call ${callId.slice(0, 8)}] ${m}`);
 
@@ -79,9 +87,10 @@ export function startCall(deps: CallDeps, o: {
       if (!c.id || seenToolIds.has(c.id)) continue; // duplicate delivery of the same call id
       seenToolIds.add(c.id);
       if (c.name === "end_call") { // hang-up request: not a business action, so no timeline card; hang up after the goodbye plays
+        // No tool response on purpose: answering makes the model take another turn with nothing to say, and it
+        // fills that turn with a spoken "<no speech>" token. The call ends right after the goodbye instead.
         endRequested = true;
-        setTimeout(() => void end("agent"), 8000); // fallback if the model never speaks again
-        responses.push({ id: c.id, name: c.name, response: { ok: true } });
+        scheduleEnd();
         continue;
       }
       emit({ type: "tool", id: c.id, name: c.name, args: c.args, status: "started" });
@@ -114,11 +123,14 @@ export function startCall(deps: CallDeps, o: {
       }
       awaitingToolReply = false;
       touch();
+      playbackEnd = Math.max(Date.now(), playbackEnd) + b.length / 48; // 24 kHz PCM16 = 48 bytes per ms
+      if (endRequested) scheduleEnd();
       if (!reply) reply = open("agent");
       o.emitAudio(b);
     },
     onInputText(t) {
-      if (ended) return;
+      t = clean(t);
+      if (ended || !t) return;
       user ??= open("user");
       user.text += t;
       touch();
@@ -127,7 +139,8 @@ export function startCall(deps: CallDeps, o: {
       emit({ type: "transcript", turnId: user.turnId, role: "user", text: t, final: false });
     },
     onOutputText(t) {
-      if (ended) return;
+      t = clean(t);
+      if (ended || !t) return;
       awaitingToolReply = false;
       touch();
       reply ??= open("agent");
@@ -137,7 +150,7 @@ export function startCall(deps: CallDeps, o: {
     onTurnComplete() {
       closeUser();
       if (!awaitingToolReply) closeReply();
-      if (endRequested && !awaitingToolReply) setTimeout(() => void end("agent"), drainMs);
+      if (endRequested) scheduleEnd();
     },
     onInterrupted() {
       if (ended) return;
@@ -164,6 +177,7 @@ export function startCall(deps: CallDeps, o: {
     ended = true;
     clearTimeout(timer);
     clearInterval(idleTimer);
+    if (endTimer) clearTimeout(endTimer);
     link?.close();
     closeUser();
     closeReply();
