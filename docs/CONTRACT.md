@@ -59,7 +59,7 @@ Server -> client:
   - `{type:"intent", turnId, intent, confidence}`  async classification of a user turn (`confidence` 0..1)
   - `{type:"tool", id, name, args, status:"started"|"ok"|"rejected"|"error", result?, error?, ms?}`  one `started` then one terminal event per call id
   - `{type:"summary", summary:Summary}`  after hang-up (best-effort within ~10 s)
-  - `{type:"ended", reason:"user"|"timeout"|"gemini_closed"|"error"}`  last message, then server closes
+  - `{type:"ended", reason:"user"|"timeout"|"gemini_closed"|"error"|"agent"|"idle"}`  last message (`agent` = the model called `end_call` after a goodbye, `idle` = ~30 s of silence), then server closes
 Limits: `MAX_CALL_SECONDS` hard stop (reason `timeout`); 429 JSON body on upgrade failure is not possible, so send `{type:"status",state:"error",message}` + `{type:"ended"}` instead.
 
 ## Carrier / SIP bridge `/ws/carrier/twilio?workspace=<uuid>`
@@ -69,11 +69,12 @@ Same call pipeline and DB rows with `channel:"carrier"`. Also `POST /api/carrier
 so a SIP/PSTN number can be pointed at the prototype. Tested with `scripts/simulate-carrier.ts` (macOS `say` audio -> μ-law -> bridge); NOT tested against a real carrier — say so in docs.
 Monitor events for carrier calls are available at `GET /ws/monitor?workspace=<uuid>` (server->client only, same JSON events as above plus `{type:"session"}` per call), so the dashboard can watch a phone call live.
 
-## Tools declared to Gemini (exactly two)
+## Tools declared to Gemini (two business tools + one call-control tool)
 1. `lookup_order({order_id:string})` — backend validates `^[A-Za-z0-9-]{3,20}$`, normalises (upper-case), looks up in the workspace's demo orders.
    Returns `{found:true, order:Order}` or `{found:false}`. Hindi digits / spoken digits are Gemini's job; backend only validates.
 2. `create_support_ticket({order_id?:string, issue_type:enum, summary:string(<=300), priority:enum})` — validated by zod, order must exist if given,
    idempotent per call: same normalised args in one call return the SAME ticket (`duplicate:true`), never a second row. Returns `{ok:true, ticket_ref}`; on failure `{ok:false, error}`.
+3. `end_call()` — call control only, no business effect: the model calls it after the customer says they need nothing else and a goodbye was said; the server lets the goodbye finish playing, then ends the call (`ended` reason `agent`). It emits no `tool` event.
 Tool results must be honest; the system prompt forbids claiming success unless `ok:true`. Gemini never touches the DB: only these handlers do.
 
 ## Demo data (seed, fictional)

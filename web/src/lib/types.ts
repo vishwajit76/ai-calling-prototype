@@ -18,4 +18,4 @@ export type ServerEvent =
   | { type: 'intent'; turnId: string; intent: string; confidence: number }
   | ({ type: 'tool' } & ToolEvent)
   | { type: 'summary'; summary: Summary }
-  | { type: 'ended'; reason: 'user' | 'timeout' | 'gemini_closed' | 'error' }
+  | { type: 'ended'; reason: 'user' | 'timeout' | 'gemini_closed' | 'error' | 'agent' | 'idle' }

@@ -134,7 +134,12 @@ export async function orderScenario(t: Transport, workspace: string): Promise<{ 
   await waitQuiet(t);
   console.log(`      agent: ${log.agentText(log.events.indexOf(ticket))}`);
 
-  t.end();
+  // turn 3: the customer is done; the agent should say goodbye and hang up by itself (no client "end" frame)
+  await t.mic.say(tts("Nahi, bas itna hi. Dhanyavaad."));
+  let ended: Ev | null = null;
+  try { ended = await log.wait((e) => e.type === "ended", "auto-end", 30000); } catch { /* checked below */ }
+  check(ended?.reason === "agent", `call ended itself after goodbye (reason=${ended?.reason ?? "none, still open"})`, failures);
+  if (!ended) t.end();
   const summary = await log.wait((e) => e.type === "summary", "summary", 20000);
   await log.wait((e) => e.type === "ended", "ended", 20000);
   console.log(`      summary: ${JSON.stringify(summary.summary)}`);

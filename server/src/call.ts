@@ -6,9 +6,9 @@ import { runTool } from "./tools.js";
 import type { CallEvent, Summary, ToolEvent } from "./types.js";
 
 export type CallDeps = {
-  db: Db; live: LiveConnector; text: TextAI; liveModel: string; maxCallSeconds: number; summaryTimeoutMs?: number;
+  db: Db; live: LiveConnector; text: TextAI; liveModel: string; maxCallSeconds: number; summaryTimeoutMs?: number; idleSeconds?: number; hangupDrainMs?: number;
 };
-export type EndReason = "user" | "timeout" | "gemini_closed" | "error";
+export type EndReason = "user" | "timeout" | "gemini_closed" | "error" | "agent" | "idle";
 type Turn = { turnId: string; role: "user" | "agent"; text: string };
 
 /**
@@ -40,6 +40,11 @@ export function startCall(deps: CallDeps, o: {
   // The Live API sends turnComplete right after a toolCall, before the post-tool reply. Keep the
   // agent turn open until the model actually speaks again, or the reply lands in a new turn.
   let awaitingToolReply = false;
+  // Auto-end: the agent asks to hang up (end_call) after saying goodbye, or nobody has said anything for a while.
+  let endRequested = false;
+  let lastActivity = Date.now();
+  const touch = () => { lastActivity = Date.now(); };
+  const drainMs = deps.hangupDrainMs ?? 2500; // let the client finish playing the goodbye before the socket closes
   const pending: Promise<unknown>[] = [];
   const log = (m: string) => console.log(`[call ${callId.slice(0, 8)}] ${m}`);
 
@@ -73,6 +78,12 @@ export function startCall(deps: CallDeps, o: {
     for (const c of calls) {
       if (!c.id || seenToolIds.has(c.id)) continue; // duplicate delivery of the same call id
       seenToolIds.add(c.id);
+      if (c.name === "end_call") { // hang-up request: not a business action, so no timeline card; hang up after the goodbye plays
+        endRequested = true;
+        setTimeout(() => void end("agent"), 8000); // fallback if the model never speaks again
+        responses.push({ id: c.id, name: c.name, response: { ok: true } });
+        continue;
+      }
       emit({ type: "tool", id: c.id, name: c.name, args: c.args, status: "started" });
       const t0 = performance.now();
       const out = runTool(db, { workspace: o.workspace, callId }, c.name, c.args);
@@ -91,6 +102,8 @@ export function startCall(deps: CallDeps, o: {
   emit({ type: "status", state: "connecting" });
 
   const timer = setTimeout(() => void end("timeout"), deps.maxCallSeconds * 1000);
+  const idleMs = (deps.idleSeconds ?? 30) * 1000;
+  const idleTimer = setInterval(() => { if (!awaitingToolReply && Date.now() - lastActivity > idleMs) void end("idle"); }, Math.min(2000, idleMs / 2));
 
   deps.live({ systemInstruction: buildSystemInstruction(agent, db.listFaqs(o.workspace)), voice: agent.voice }, {
     onAudio(b) {
@@ -100,6 +113,7 @@ export function startCall(deps: CallDeps, o: {
         awaitingFirstAudio = false;
       }
       awaitingToolReply = false;
+      touch();
       if (!reply) reply = open("agent");
       o.emitAudio(b);
     },
@@ -107,6 +121,7 @@ export function startCall(deps: CallDeps, o: {
       if (ended) return;
       user ??= open("user");
       user.text += t;
+      touch();
       lastUserTextAt = Date.now();
       awaitingFirstAudio = true;
       emit({ type: "transcript", turnId: user.turnId, role: "user", text: t, final: false });
@@ -114,11 +129,16 @@ export function startCall(deps: CallDeps, o: {
     onOutputText(t) {
       if (ended) return;
       awaitingToolReply = false;
+      touch();
       reply ??= open("agent");
       reply.text += t;
       emit({ type: "transcript", turnId: reply.turnId, role: "agent", text: t, final: false });
     },
-    onTurnComplete() { closeUser(); if (!awaitingToolReply) closeReply(); },
+    onTurnComplete() {
+      closeUser();
+      if (!awaitingToolReply) closeReply();
+      if (endRequested && !awaitingToolReply) setTimeout(() => void end("agent"), drainMs);
+    },
     onInterrupted() {
       if (ended) return;
       emit({ type: "interrupted" });
@@ -143,6 +163,7 @@ export function startCall(deps: CallDeps, o: {
     if (ended) return;
     ended = true;
     clearTimeout(timer);
+    clearInterval(idleTimer);
     link?.close();
     closeUser();
     closeReply();

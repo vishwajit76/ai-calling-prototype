@@ -112,4 +112,33 @@ describe("call lifecycle (fake Gemini)", () => {
     await Promise.all([c1.end("user"), c2.end("user")]);
     expect(c1.callId).not.toBe(c2.callId);
   });
+
+  it("hangs up after end_call once the goodbye finished, and the tool is not shown as a card", async () => {
+    const db = openDb(":memory:"); db.touchWorkspace(WS);
+    const f = fake(); const events: CallEvent[] = [];
+    startCall({ db, live: f.live, text: f.text, liveModel: "m", maxCallSeconds: 60, hangupDrainMs: 20 },
+      { workspace: WS, channel: "web", emit: (e) => events.push(e), emitAudio: () => {} });
+    await tick();
+    const ev = f.ev();
+    ev.onInputText("Nahi, bas itna hi, dhanyavaad");
+    ev.onToolCall([{ id: "e1", name: "end_call", args: {} }]);
+    await tick();
+    expect(f.sent.toolResponses).toHaveLength(1);
+    expect(f.sent.closed).toBe(false); // goodbye still to play
+    ev.onAudio(Buffer.alloc(480)); ev.onOutputText("Dhanyavaad, namaste!"); ev.onTurnComplete();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(f.sent.closed).toBe(true);
+    expect(events.filter((e) => e.type === "tool")).toHaveLength(0);
+    expect(events.at(-1)).toMatchObject({ type: "ended", reason: "agent" });
+  });
+
+  it("ends an abandoned call after the idle window", async () => {
+    const db = openDb(":memory:"); db.touchWorkspace(WS);
+    const f = fake(); const events: CallEvent[] = [];
+    startCall({ db, live: f.live, text: f.text, liveModel: "m", maxCallSeconds: 60, idleSeconds: 0.1 },
+      { workspace: WS, channel: "web", emit: (e) => events.push(e), emitAudio: () => {} });
+    await tick();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(events.at(-1)).toMatchObject({ type: "ended", reason: "idle" });
+  });
 });

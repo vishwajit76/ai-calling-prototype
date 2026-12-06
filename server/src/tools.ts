@@ -36,6 +36,11 @@ export const FUNCTION_DECLARATIONS = [
       required: ["issue_type", "summary", "priority"],
     },
   },
+  {
+    name: "end_call",
+    description: "Hang up the call. Call it only after the customer has said they need nothing else AND you have already said a short goodbye. Never call it while the customer still has a question or a ticket is pending.",
+    parametersJsonSchema: { type: "object", properties: {} },
+  },
 ];
 
 export type ToolOutcome = { status: "ok" | "rejected" | "error"; result: Record<string, unknown>; error?: string };
@@ -62,6 +67,7 @@ export function runTool(db: Db, ctx: { workspace: string; callId: string }, name
       }, key);
       return { status: "ok", result: { ok: true, ticket_ref: ticket.ref, ...(duplicate ? { duplicate: true } : {}) } };
     }
+    if (name === "end_call") return { status: "ok", result: { ok: true } }; // call-control only; the call loop does the hang-up
     return reject(`unknown tool ${name}`);
   } catch (e) {
     return { status: "error", result: { ok: false, error: "internal error" }, error: (e as Error).message };

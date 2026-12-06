@@ -8,7 +8,7 @@ export type CallState = {
   phase: CallPhase
   reason?: FailReason
   message?: string
-  endReason?: 'user' | 'timeout' | 'gemini_closed' | 'error'
+  endReason?: 'user' | 'timeout' | 'gemini_closed' | 'error' | 'agent' | 'idle'
   /** Set at server `status:live`; the timer exists only after this. */
   connectedAt?: number
   maxSeconds?: number
@@ -116,7 +116,7 @@ export function callCopy(s: CallState, toolLabel: (name: string) => string): { l
       const names = Object.values(s.tools)
       return { label: names.length ? toolLabel(names[names.length - 1]) : 'Working…', button: s.wrappingUp ? 'Wrapping up…' : 'End call' }
     }
-    case 'ended': return { label: 'Call ended', button: 'Start new call', detail: s.endReason === 'timeout' ? 'The 3-minute demo limit was reached, so the call ended automatically.' : s.endReason === 'gemini_closed' ? 'The voice model closed the session.' : undefined }
+    case 'ended': return { label: 'Call ended', button: 'Start new call', detail: s.endReason === 'timeout' ? 'The 3-minute demo limit was reached, so the call ended automatically.' : s.endReason === 'gemini_closed' ? 'The voice model closed the session.' : s.endReason === 'agent' ? 'The agent said goodbye and ended the call, since you had nothing else to ask.' : s.endReason === 'idle' ? 'The call ended automatically after about 30 seconds of silence.' : undefined }
     case 'failed': return { label: 'Call failed', button: 'Retry', detail: FAIL_COPY[s.reason ?? 'server-error'] }
   }
 }

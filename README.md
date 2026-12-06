@@ -146,7 +146,7 @@ deploy       docker-compose + nginx + deploy steps
 - Reconnect-on-`goAway` (session resumption) is implemented but was never triggered in a live run.
 - The phone bridge is untested against a real carrier.
 - Latency: first agent audio about 1.0-1.4 s after the caller stops, measured client-side in our runs, including a 500 ms VAD silence window. Not a benchmark.
-- Only two tools and one fictional store (Bazaar Basket, five demo orders); the order data is seed data, not a real integration.
+- Only two business tools (plus an `end_call` hang-up control) and one fictional store (Bazaar Basket, five demo orders); the order data is seed data, not a real integration.
 - Hindi quality was checked on a handful of runs with synthetic (macOS `say`) and human speech, not a formal evaluation.
 - Intent labels are a fixed list of 11; the text model can mislabel.
 
