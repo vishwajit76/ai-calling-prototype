@@ -37,7 +37,7 @@ function Welcome({ onDemo }: { onDemo: () => void }) {
   return (
     <div className="banner" role="note" aria-label="How this demo works">
       <div className="banner-lead">
-        <strong>See it in 30 seconds</strong>
+        <strong>See it in 25 seconds</strong>
         <span className="muted">A customer calls about a late order. The AI agent looks it up, apologises and raises a ticket — all visible in the monitor.</span>
       </div>
       <Button type="primary" icon={<PlayCircleOutlined />} onClick={onDemo}>Watch the example</Button>
