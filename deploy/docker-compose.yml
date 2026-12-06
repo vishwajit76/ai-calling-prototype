@@ -1,0 +1,18 @@
+# Run from this directory: docker compose up -d --build
+# Needs ./.env next to this file (copy ../server/.env.example, set GEMINI_API_KEY).
+services:
+  prototype:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: cora-prototype:1
+    env_file: ./.env
+    ports:
+      - "127.0.0.1:8090:8787"
+    volumes:
+      - prototype_data:/data
+    mem_limit: 512m
+    restart: unless-stopped
+
+volumes:
+  prototype_data:

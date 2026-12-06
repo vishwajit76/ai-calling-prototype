@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+**/data
+.git
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+web/dev-mock
+docs
+deploy
+scripts
+**/test
+**/*.test.ts
+*.md
